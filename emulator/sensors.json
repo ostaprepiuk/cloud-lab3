@@ -1,0 +1,12 @@
+{
+  "_comment": "Конфігурація емулятора. Адресу й ключ краще задавати змінними оточення TARGET_URL і API_KEY (див. .env.example) — тоді вони не потрапляють у репозиторій.",
+  "target_url": "http://localhost:8080",
+  "api_key": "",
+  "duration_sec": 300,
+  "sensors": [
+    {"id": "temp-lviv-01",  "type": "temperature",  "unit": "F",   "interval_ms": 50,  "lat": 49.8397, "lon": 24.0297},
+    {"id": "hum-lviv-01",   "type": "humidity",     "unit": "%",   "interval_ms": 75,  "lat": 49.8419, "lon": 24.0315},
+    {"id": "light-lviv-01", "type": "illumination", "unit": "lux", "interval_ms": 100, "lat": 49.8350, "lon": 24.0140}
+  ],
+  "camera": {"enabled": false, "id": "cam-lviv-01", "interval_sec": 20, "lat": 49.8400, "lon": 24.0300}
+}
