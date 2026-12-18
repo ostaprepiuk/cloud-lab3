@@ -4,7 +4,11 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.81, < 7.0" # 5.81+ дозволяє min_capacity = 0 (автопауза Aurora Serverless v2)
+      version = ">= 5.50, < 7.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
     }
     archive = {
       source  = "hashicorp/archive"

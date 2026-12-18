@@ -26,9 +26,3 @@ variable "api_rate_limit" {
   type        = number
   default     = 300
 }
-
-variable "db_engine_version" {
-  description = "Точна версія Aurora PostgreSQL (наприклад \"16.8\"). null = остання доступна 16.x"
-  type        = string
-  default     = null
-}

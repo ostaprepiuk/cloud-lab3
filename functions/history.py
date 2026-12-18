@@ -1,7 +1,8 @@
-"""GET /sensors/{sensor_id}/history?from=&to=&limit=&source=  (завдання 4, бонуси 6–7).
+"""GET /sensors/{sensor_id}/history?from=&to=&limit=&source=  (завдання 4, бонуси 6–7)
+   GET /stats — зведення вмісту БД.
 
   from, to  — ISO 8601 (необов'язкові), limit — 1..1000 (за замовч. 100)
-  source    — sql (за замовч., Aurora PostgreSQL) або nosql (DynamoDB, сирі дані)
+  source    — sql (за замовч., RDS PostgreSQL) або nosql (DynamoDB, сирі дані)
 Відповідь — масив вимірювань від нових до старих. Для камери додається
 image_url — presigned GET на 10 хв.
 """
@@ -21,7 +22,7 @@ BUCKET = os.environ.get("BLOB_BUCKET", "")
 URL_TTL = int(os.environ.get("PRESIGN_TTL_SEC", "600"))
 SENSOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
-db = Db(max_wait_sec=20)  # API Gateway чекає не довше 29 с
+db = Db()
 _s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com",
                    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
 _dynamo = boto3.resource("dynamodb").Table(RAW_TABLE) if RAW_TABLE else None
@@ -67,7 +68,30 @@ def from_nosql(sensor_id, from_ts, to_ts, limit):
     return [_plain(i) for i in resp.get("Items", [])]
 
 
+STATS_SQL = """
+SELECT sensor_id, sensor_type, status, count(*)::int AS count,
+       to_char(max(measured_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_measured_at
+FROM measurements
+GROUP BY sensor_id, sensor_type, status
+ORDER BY sensor_id, status
+"""
+
+
+def stats_handler():
+    """GET /stats — що зараз лежить у базі (для демонстрації: база в приватній мережі)."""
+    db.ensure_schema()
+    rows = db.execute(STATS_SQL)
+    total = sum(r["count"] for r in rows)
+    lag = db.execute("SELECT round(avg(extract(epoch FROM received_at - measured_at))::numeric, 3)::float AS avg_lag_sec, "
+                     "max(extract(epoch FROM received_at - measured_at))::float AS max_lag_sec "
+                     "FROM measurements WHERE received_at > now() - interval '10 minutes'")
+    return http_response(200, {"total_rows": total, "by_sensor_and_status": rows,
+                               "pipeline_lag_last_10_min": lag[0] if lag else None})
+
+
 def handler(event, context):
+    if event.get("resource") == "/stats":
+        return stats_handler()
     sensor_id = (event.get("pathParameters") or {}).get("sensor_id", "")
     q = event.get("queryStringParameters") or {}
     if not SENSOR_ID_RE.match(sensor_id):

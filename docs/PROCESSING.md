@@ -8,7 +8,7 @@ sequenceDiagram
     participant GW as API Gateway
     participant Q as SQS
     participant P as Lambda processor
-    participant DB as Aurora (Data API)
+    participant DB as RDS PostgreSQL
     participant D as DynamoDB
     participant DLQ as DLQ
 
@@ -70,7 +70,7 @@ SQS гарантує доставку **at-least-once**: те саме пові�
 
 Помилки бувають двох видів:
 * **«Отруйні» дані** (`PoisonMessage`: неіснуюча дата `2026-02-30`, невідома одиниця, тіло не JSON) — повтор не допоможе, повідомлення гарантовано дійде до DLQ;
-* **тимчасові** (база прокидається з автопаузи — `DatabaseResumingException`, тротлінг) — Data API-клієнт сам чекає до 20 с, а якщо не вийшло, допоможе повтор через чергу.
+* **тимчасові** (обірвалось з'єднання з базою, база перезавантажується) — функція один раз перепідключається сама (`Db.execute()`), а якщо не вийшло, допоможе повтор через чергу.
 
 ## Логи в реальному часі (для захисту)
 

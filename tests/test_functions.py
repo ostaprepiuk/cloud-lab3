@@ -1,4 +1,4 @@
-"""Модульні тести функцій без AWS: Data API і DynamoDB підмінено фейками.
+"""Модульні тести функцій без AWS: БД і DynamoDB підмінено фейками.
 
     pip install boto3 pytest
     pytest -v tests

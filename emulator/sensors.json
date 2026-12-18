@@ -1,6 +1,6 @@
 {
   "_comment": "Конфігурація емулятора. Адресу й ключ краще задавати змінними оточення TARGET_URL і API_KEY (див. .env.example) — тоді вони не потрапляють у репозиторій.",
-  "target_url": "http://localhost:8080",
+  "target_url": "",
   "api_key": "",
   "duration_sec": 300,
   "sensors": [

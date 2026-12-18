@@ -2,6 +2,7 @@
 # API Gateway (REST API) — публічна точка входу
 #   POST /measurements                -> напряму в SQS (без функції), 202 + message_id
 #   GET  /sensors/{sensor_id}/history -> Lambda history
+#   GET  /stats                       -> Lambda history (зведення вмісту БД)
 #   POST /uploads                     -> Lambda presign (бонус 7)
 # Ключ доступу — нативний API key REST API у заголовку x-api-key.
 # Валідація тіла — JSON Schema моделі + request validator -> 400 з описом помилки.
@@ -203,6 +204,30 @@ resource "aws_api_gateway_integration" "history" {
   uri                     = aws_lambda_function.fn["history"].invoke_arn
 }
 
+# ---------------------------------------------------------------- GET /stats (зведення вмісту БД)
+resource "aws_api_gateway_resource" "stats" {
+  rest_api_id = aws_api_gateway_rest_api.api.id
+  parent_id   = aws_api_gateway_rest_api.api.root_resource_id
+  path_part   = "stats"
+}
+
+resource "aws_api_gateway_method" "get_stats" {
+  rest_api_id      = aws_api_gateway_rest_api.api.id
+  resource_id      = aws_api_gateway_resource.stats.id
+  http_method      = "GET"
+  authorization    = "NONE"
+  api_key_required = true
+}
+
+resource "aws_api_gateway_integration" "stats" {
+  rest_api_id             = aws_api_gateway_rest_api.api.id
+  resource_id             = aws_api_gateway_resource.stats.id
+  http_method             = aws_api_gateway_method.get_stats.http_method
+  type                    = "AWS_PROXY"
+  integration_http_method = "POST"
+  uri                     = aws_lambda_function.fn["history"].invoke_arn
+}
+
 # ---------------------------------------------------------------- POST /uploads (бонус 7)
 resource "aws_api_gateway_resource" "uploads" {
   rest_api_id = aws_api_gateway_rest_api.api.id
@@ -249,6 +274,8 @@ resource "aws_api_gateway_deployment" "api" {
       aws_api_gateway_integration_response.queue_error,
       aws_api_gateway_method.get_history,
       aws_api_gateway_integration.history,
+      aws_api_gateway_method.get_stats,
+      aws_api_gateway_integration.stats,
       aws_api_gateway_method.post_upload,
       aws_api_gateway_integration.presign,
       aws_api_gateway_gateway_response.bad_body,

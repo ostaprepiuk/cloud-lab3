@@ -22,7 +22,7 @@ from processing import PoisonMessage, evaluate, normalize
 
 RAW_TABLE = os.environ.get("RAW_TABLE", "")
 
-db = Db(max_wait_sec=20)  # створюється один раз на контейнер (reuse між викликами)
+db = Db()  # одне з'єднання на екземпляр функції, перевикористовується між викликами
 _dynamo = boto3.resource("dynamodb").Table(RAW_TABLE) if RAW_TABLE else None
 
 PREVIOUS_SQL = """

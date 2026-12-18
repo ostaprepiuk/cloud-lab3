@@ -1,65 +1,31 @@
 # =====================================================================
-# Реляційне сховище: Aurora PostgreSQL Serverless v2 + RDS Data API
+# Реляційне сховище: RDS PostgreSQL 16 у приватних підмережах
+# (Aurora на безкоштовному плані AWS доступна лише в express-конфігурації поза VPC,
+#  тому використовуємо звичайний RDS — як у лабораторних 1–2)
 # =====================================================================
 
-# Остання доступна версія PostgreSQL 16 в регіоні (автопауза потребує 16.3+)
-data "aws_rds_engine_version" "pg16" {
-  engine  = "aurora-postgresql"
-  version = "16"
-  latest  = true
-
-  filter {
-    name   = "engine-mode"
-    values = ["provisioned"]
-  }
+# Пароль генерує Terraform: його немає ні в репозиторії, ні в tfvars,
+# він зберігається лише в terraform.tfstate (у .gitignore) і в змінних функцій.
+resource "random_password" "db" {
+  length           = 32
+  special          = true
+  override_special = "!#$%^&*()-_=+[]{}<>:?" # RDS не дозволяє / @ " і пробіл
 }
 
-locals {
-  db_engine_version = coalesce(var.db_engine_version, data.aws_rds_engine_version.pg16.version_actual)
-}
-
-resource "aws_rds_cluster" "db" {
-  cluster_identifier = "${var.project}-db"
-  engine             = "aurora-postgresql"
-  engine_mode        = "provisioned"
-  engine_version     = local.db_engine_version
-  database_name      = "telemetry"
-  master_username    = "telemetry_admin"
-
-  # Пароль генерує і зберігає AWS Secrets Manager — у репозиторії та tfvars його немає
-  manage_master_user_password = true
-
-  # RDS Data API: SQL через HTTPS з IAM-авторизацією, без пулу з'єднань у функціях
-  enable_http_endpoint = true
-
+resource "aws_db_instance" "db" {
+  identifier             = "${var.project}-db"
+  engine                 = "postgres"
+  engine_version         = "16"
+  instance_class         = "db.t3.micro" # входить у безкоштовний рівень
+  allocated_storage      = 20
+  storage_type           = "gp2"
+  storage_encrypted      = true
+  db_name                = "telemetry"
+  username               = "telemetry_admin"
+  password               = random_password.db.result
   db_subnet_group_name   = aws_db_subnet_group.db.name
   vpc_security_group_ids = [aws_security_group.db.id]
-  storage_encrypted      = true
+  publicly_accessible    = false # доступ лише з функцій у тій самій VPC
   skip_final_snapshot    = true
-  deletion_protection    = false
-
-  lifecycle {
-    precondition {
-      condition     = !strcontains(local.db_engine_version, "limitless")
-      error_message = "Потрібна звичайна (не Limitless) версія Aurora PostgreSQL 16; задайте var.db_engine_version."
-    }
-  }
-
-  serverlessv2_scaling_configuration {
-    min_capacity             = 0   # без навантаження база "засинає" і не тарифікується за ACU
-    max_capacity             = 2
-    seconds_until_auto_pause = 300 # 5 хв простою -> пауза
-  }
-}
-
-resource "aws_rds_cluster_instance" "db" {
-  identifier         = "${var.project}-db-1"
-  cluster_identifier = aws_rds_cluster.db.id
-  instance_class     = "db.serverless"
-  engine             = aws_rds_cluster.db.engine
-  engine_version     = aws_rds_cluster.db.engine_version
-}
-
-locals {
-  db_secret_arn = aws_rds_cluster.db.master_user_secret[0].secret_arn
+  apply_immediately      = true
 }

@@ -1,6 +1,6 @@
 # Лабораторна 3 — конвеєр подій IoT-датчиків на serverless (AWS)
 
-Емулятор датчиків → **API Gateway** → **SQS** → **Lambda** → **Aurora PostgreSQL Serverless v2** (+ DynamoDB, S3) → **Lambda** історії.
+Емулятор датчиків → **API Gateway** → **SQS** → **Lambda** → **RDS PostgreSQL** (+ DynamoDB, S3) → **Lambda** історії.
 
 ```mermaid
 flowchart LR
@@ -8,7 +8,7 @@ flowchart LR
     GW -->|SendMessage| Q[(SQS)]
     Q --> P[Lambda processor]
     Q -.->|3 спроби| DLQ[(DLQ)]
-    P --> DB[(Aurora PostgreSQL)]
+    P --> DB[(RDS PostgreSQL)]
     P --> D[(DynamoDB)]
     U[Клієнт] -->|GET /sensors/id/history| GW --> H[Lambda history]
     H --> DB
@@ -21,12 +21,13 @@ flowchart LR
 
 ## Публічна адреса приймача
 
-`https://⟨api-id⟩.execute-api.eu-central-1.amazonaws.com/v1` (`terraform output api_base_url`)
+`https://gonoes6ni8.execute-api.eu-central-1.amazonaws.com/v1` (`terraform output api_base_url`)
 
 | Метод | Шлях | Призначення |
 |---|---|---|
 | POST | `/measurements` | прийом вимірювання → черга, `202` + `message_id` |
 | GET | `/sensors/{sensor_id}/history?from=&to=&limit=&source=` | історія, від нових до старих |
+| GET | `/stats` | що лежить у БД: кількість рядків за датчиком і статусом, затримка конвеєра |
 | POST | `/uploads` | presigned URL для знімка камери |
 
 Усі запити — із заголовком `x-api-key` (`terraform output -raw api_key`).
@@ -36,7 +37,8 @@ flowchart LR
 ```
 emulator/          емулятор датчиків + Dockerfile + локальний приймач
 functions/         код Lambda: processor.py, history.py, presign.py, processing.py, common.py, schema.sql
-terraform/         уся інфраструктура (API Gateway, SQS+DLQ, Lambda, Aurora, DynamoDB, S3, IAM)
+scripts/           build-layer.ps1 / .sh — збірка Lambda layer з драйвером PostgreSQL (pg8000)
+terraform/         уся інфраструктура (API Gateway, SQS+DLQ, Lambda, VPC, RDS PostgreSQL, DynamoDB, S3, IAM)
 tests/             модульні тести функцій (pytest, без AWS)
 docs/              ARCHITECTURE, INGEST, PROCESSING, DATA, DLQ, NOSQL, BLOB
 ```
@@ -54,9 +56,10 @@ docs/              ARCHITECTURE, INGEST, PROCESSING, DATA, DLQ, NOSQL, BLOB
 ## Розгортання і демонстрація (PowerShell)
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-layer.ps1   # драйвер PostgreSQL -> build\layer.zip
 cd terraform
 terraform init
-terraform apply                      # ~10–15 хв (довше за все створюється Aurora)
+terraform apply                      # ~10–15 хв (довше за все створюється RDS)
 
 $API = terraform output -raw api_base_url
 $KEY = terraform output -raw api_key
@@ -80,4 +83,4 @@ python emulator\emulator.py --send-poison
 
 Тести: `pip install --no-cache-dir boto3 pytest` → `pytest -v tests`.
 
-**Після захисту: `terraform destroy`.** Aurora, DynamoDB і S3 зберігають дані й коштують гроші. Без навантаження Aurora стоїть на паузі (0 ACU), але за сховище все одно нараховується оплата.
+**Після захисту: `terraform destroy`.** RDS працює й тарифікується весь час, поки існує, а DynamoDB і S3 зберігають дані.

@@ -45,61 +45,69 @@
 | `from` | без нижньої межі | ISO 8601, напр. `2026-12-15T10:00:00Z` або з `+02:00` |
 | `to` | без верхньої межі | ISO 8601, `from ≤ to` |
 | `limit` | 100 | 1…1000 |
-| `source` | `sql` | `sql` (Aurora) або `nosql` (DynamoDB, бонус 6) |
+| `source` | `sql` | `sql` (RDS PostgreSQL) або `nosql` (DynamoDB, бонус 6) |
 
-Приклад:
+Реальна відповідь після 5-хвилинного прогону емулятора (18.12.2026):
 
-```bash
-curl -s -H "x-api-key: $KEY" \
-  "$API/sensors/temp-lviv-01/history?from=2026-12-15T10:00:00Z&to=2026-12-15T10:05:00Z&limit=3"
+```powershell
+Invoke-RestMethod "$API/sensors/temp-lviv-01/history?limit=3" -Headers @{ "x-api-key" = $KEY }
 ```
 
 ```json
 {
   "sensor_id": "temp-lviv-01",
   "source": "sql",
-  "from": "2026-12-15T10:00:00.000Z",
-  "to": "2026-12-15T10:05:00.000Z",
+  "from": null,
+  "to": null,
   "limit": 3,
   "count": 3,
   "items": [
-    {"sensor_id": "temp-lviv-01", "sensor_type": "temperature", "value": 22.41, "unit": "C",
-     "raw_value": 72.34, "raw_unit": "F", "lat": 49.8397, "lon": 24.0297,
-     "measured_at": "2026-12-15T10:04:59.950Z", "status": "ok", "delta": 0.03, "object_key": null},
-    {"sensor_id": "temp-lviv-01", "sensor_type": "temperature", "value": 22.38, "unit": "C",
-     "raw_value": 72.28, "raw_unit": "F", "lat": 49.8397, "lon": 24.0297,
-     "measured_at": "2026-12-15T10:04:59.900Z", "status": "ok", "delta": -0.02, "object_key": null},
-    {"sensor_id": "temp-lviv-01", "sensor_type": "temperature", "value": 36.4, "unit": "C",
-     "raw_value": 97.52, "raw_unit": "F", "lat": 49.8397, "lon": 24.0297,
-     "measured_at": "2026-12-15T10:04:59.850Z", "status": "anomaly", "delta": 14.02, "object_key": null}
+    {"sensor_id": "temp-lviv-01", "sensor_type": "temperature", "value": 17.989, "unit": "C",
+     "raw_value": 64.38, "raw_unit": "F", "lat": 49.8397, "lon": 24.0297,
+     "measured_at": "2026-12-18T10:54:47.658Z", "status": "ok", "delta": 0.089, "object_key": null},
+    {"sensor_id": "temp-lviv-01", "sensor_type": "temperature", "value": 18.306, "unit": "C",
+     "raw_value": 64.95, "raw_unit": "F", "lat": 49.8397, "lon": 24.0297,
+     "measured_at": "2026-12-18T10:54:47.605Z", "status": "ok", "delta": 0.25, "object_key": null},
+    {"sensor_id": "temp-lviv-01", "sensor_type": "temperature", "value": 18.056, "unit": "C",
+     "raw_value": 64.5, "raw_unit": "F", "...": "..."}
   ]
 }
 ```
 
-> ⟨після запуску замінити на реальну відповідь⟩
+Видно, що температуру переведено з °F у °C (`raw_value` 64.38 °F → `value` 17.989 °C), показники йдуть від нових до старих з кроком ~50 мс, а `delta` — відхилення від попереднього показника цього датчика.
+
+![Історія з SQL](img/history-sql.png)
+
+Той самий запит з `&source=nosql` повертає сирі повідомлення з DynamoDB (значення в °F, як надіслав датчик, плюс `message_id`) — бонус 6:
+
+![Історія з DynamoDB](img/history-nosql.png)
 
 Помилкові параметри дають `400` з поясненням (`"from" must be before "to"`, `limit must be between 1 and 1000`, …).
 
-Вміст БД для захисту (без клієнта PostgreSQL, через той самий Data API):
+Вміст БД для захисту. База в приватній мережі, тож напряму з ноутбука до неї не підключитися. Зведення віддає службовий ендпоінт `GET /stats` (та сама функція `history`):
 
 ```powershell
-aws rds-data execute-statement --region eu-central-1 `
-  --resource-arn (terraform -chdir=terraform output -raw db_cluster_arn) `
-  --secret-arn  (terraform -chdir=terraform output -raw db_secret_arn) `
-  --database telemetry --format-records-as JSON `
-  --sql "SELECT sensor_type, status, count(*) FROM measurements GROUP BY 1,2 ORDER BY 1,2"
+Invoke-RestMethod "$API/stats" -Headers @{ "x-api-key" = $KEY } | ConvertTo-Json -Depth 5
 ```
+
+Він повертає кількість рядків за кожним датчиком і статусом (`ok` / `anomaly` / `out_of_range`) і середню затримку конвеєра (`received_at − measured_at`) за останні 10 хв.
+
+Після прогону емулятора (13 016 повідомлень за 300 с, 0 помилок) у базі 13 014 рядків. З них `out_of_range` — 30 показників вологості (> 100 %) і 37 освітленості (< 0 lux): це ~1 % аномалій, які емулятор додає навмисно. 15 записів камери мають `status: ok` і посилання на знімок.
+
+![Зведення /stats](img/stats.png)
+
+![Емулятор: підсумок прогону](img/emulator-summary.png)
+
 
 ## Як функція підключається до бази
 
-Через **RDS Data API** (`boto3.client("rds-data").execute_statement`, модуль `functions/common.py`):
-
-* функція робить HTTPS-запит до сервісу Data API з ARN кластера, ARN секрету і SQL з іменованими параметрами (`:sensor_id`), тож SQL-ін'єкції неможливі;
-* пароль бази генерує і зберігає **Secrets Manager** (`manage_master_user_password = true`). Функція його не бачить: Data API сам бере секрет за ARN, а роль функції має лише `rds-data:ExecuteStatement` на цей кластер і `secretsmanager:GetSecretValue` на цей секрет;
-* у репозиторії й `tfvars` паролів немає, ARN передаються через змінні оточення, які задає Terraform;
-* функції **не в VPC**: не потрібні NAT Gateway, VPC endpoints і мережеві інтерфейси, а холодний старт коротший. База в приватних підмережах без жодного вхідного правила в security group;
-* клієнт `boto3` створюється поза `handler`, тож один екземпляр функції перевикористовує HTTPS-з'єднання між викликами;
-* база з `min_capacity = 0` після 5 хв простою стає на паузу. Перший запит отримує `DatabaseResumingException`, і `Db.execute()` чекає та повторює до 20 с (відновлення ~15 с).
+* **RDS PostgreSQL 16** (`db.t3.micro`) працює в **приватних підмережах** без доступу з інтернету (`publicly_accessible = false`). Security group бази пускає порт 5432 **лише з security group функцій**.
+* Функції `processor` і `history` підключені до тієї самої VPC (`vpc_config` у `terraform/lambda.tf`). Lambda створює в підмережах мережеві інтерфейси (ENI), через які функція бачить базу за її приватною адресою.
+* NAT і доступ в інтернет функціям не потрібні: SQS опитує сам сервіс Lambda, до DynamoDB функції ходять через безкоштовний **gateway VPC endpoint**, а presigned URL для S3 підписується локально.
+* **Драйвер** — `pg8000` (чистий Python, без бінарних залежностей). Він лежить в окремому **Lambda layer**, який збирає `scripts/build-layer.ps1`. Той самий скрипт кладе в layer кореневі сертифікати Amazon RDS, тож з'єднання йде по **TLS із перевіркою сертифіката бази**.
+* **Параметри підключення** (`DB_HOST`, `DB_USER`, `DB_PASSWORD`…) Terraform передає у змінні оточення функцій. Пароль генерує сам Terraform (`random_password`): його немає ні в коді, ні в `tfvars`, лише в `terraform.tfstate` (у `.gitignore`) і в змінних Lambda, які AWS шифрує KMS. У production пароль краще тримати в Secrets Manager і читати через VPC endpoint або використовувати IAM-автентифікацію RDS.
+* **З'єднання створюється один раз на екземпляр функції** (об'єкт `db` на рівні модуля) і перевикористовується між викликами: TLS і автентифікація PostgreSQL виконуються лише при холодному старті. Якщо з'єднання обірвалось, `Db.execute()` перепідключається і повторює запит.
+* SQL виконується з іменованими параметрами (`:sensor_id`), значення передаються окремо від тексту запиту, тож SQL-ін'єкції неможливі.
 
 ## Чому кількість одночасних з'єднань — обмеження для serverless
 
@@ -110,8 +118,10 @@ aws rds-data execute-statement --region eu-central-1 `
 * Відкривати нове з'єднання на кожен виклик теж погано: TLS + автентифікація PostgreSQL додають десятки мс до кожного виклику.
 
 Що зроблено в цьому проєкті:
-1. **Data API** — з'єднаннями з базою керує AWS. Функції роблять HTTPS-запити, а не тримають TCP-з'єднання з PostgreSQL.
-2. **`maximum_concurrency = 5`** на event source mapping — не більше 5 одночасних обробників незалежно від довжини черги. Черга просто довше розбирається, а база не перевантажується.
+1. **`maximum_concurrency = 5`** на event source mapping — не більше 5 одночасних екземплярів обробника, тобто **не більше 5 з'єднань** від обробки, хоч би якою довгою була черга. Черга просто довше розбирається, а база не перевантажується.
+2. **Одне з'єднання на екземпляр, перевикористання між викликами** — без витрат на з'єднання в кожному виклику і без «зайвих» з'єднань.
 3. **Батчі по 10** — менше викликів функції на ту саму кількість повідомлень.
 
-Альтернатива для звичайного RDS — **RDS Proxy** (`aws_db_proxy`): проксі тримає невеликий пул з'єднань до бази і мультиплексує на нього тисячі клієнтських з'єднань від Lambda.
+Для `db.t3.micro` (1 ГБ RAM) `max_connections` — близько сотні. Без обмеження паралельності сплеск у черзі легко підняв би стільки ж екземплярів Lambda, і кожен відкрив би своє з'єднання.
+
+Наступний крок для більшого навантаження — **RDS Proxy** (`aws_db_proxy`): проксі тримає невеликий пул з'єднань до бази і мультиплексує на нього тисячі клієнтських з'єднань від Lambda.

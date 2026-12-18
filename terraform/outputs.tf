@@ -25,12 +25,13 @@ output "dlq_url" {
   value = aws_sqs_queue.dlq.url
 }
 
-output "db_cluster_arn" {
-  value = aws_rds_cluster.db.arn
+output "db_endpoint" {
+  description = "Адреса RDS (доступна лише зсередини VPC)"
+  value       = aws_db_instance.db.address
 }
 
-output "db_secret_arn" {
-  value = local.db_secret_arn
+output "stats_url" {
+  value = "${aws_api_gateway_stage.v1.invoke_url}/stats"
 }
 
 output "raw_table" {
